@@ -9,6 +9,7 @@ import { ROOT, readJson } from '../business/config.mjs';
 import { callTool, toolDefinitions } from '../business/tools.mjs';
 import { OwnerChat, OWNER_CHAT_RUNTIME } from '../business/owner-chat.mjs';
 import { loadPartnerKnowledge } from '../business/knowledge.mjs';
+import { SOURCE_CHECKPOINT_CHANNEL, digest } from '../business/source-ingestion.mjs';
 import { start } from '../business/server.mjs';
 
 // The scope the service gives the owner's chat gateway (Hermes) for its connection token.
@@ -227,6 +228,24 @@ test('what the partner is shown in chat: his notebook and where the work stands,
   // A chat run of his own is not reported back to him as desk work.
   await h.chat.begin({ turn_id: 'turn-1' }); await h.expect(); await h.chat.end({ turn_id: 'turn-1' });
   assert.equal(h.chat.situation().includes('Ход в чате'), false);
+});
+
+test('a source whose reader has stopped is not shown to the partner as a source he reads', async t => {
+  const h = harness(t), [healthy, stopped] = ['telegram:channel:41', 'telegram:channel:42'];
+  const read = () => { const { switches } = h.chat.system(); return [switches.public_sources_read, switches.public_sources_stopped]; };
+  assert.deepEqual(read(), [0, 0]);
+  h.config.opportunity.telegramSources = [healthy, stopped].map(sourceId => ({ sourceId, accountId: '7', channelId: sourceId.split(':')[2],
+    sourceKind: 'sanitized_fixture', processingBasis: 'offline test', maxLagSeconds: 300 }));
+  assert.deepEqual(read(), [2, 0], 'a reader that has not started yet is not a stopped one');
+  h.store.run('INSERT INTO channel_offsets(channel,account_id,cursor) VALUES(?,?,?)', SOURCE_CHECKPOINT_CHANNEL, digest([h.config.partnerId, stopped]),
+    JSON.stringify({ source_id: stopped, phase: 'blocked', confirmed_at: null, reason: 'INTEGRITY_RECONCILIATION_REQUIRED' }));
+  // He reads it where he reads everything else about the system, and is told what it means.
+  const { switches, note } = (await h.tool('partner_get_context', {})).system;
+  assert.deepEqual([switches.public_sources_read, switches.public_sources_stopped], [1, 1]);
+  assert.match(note, /public_sources_stopped/);
+  // A checkpoint nobody can read is not evidence that the source is being read.
+  h.store.run('UPDATE channel_offsets SET cursor=? WHERE channel=?', '{not json', SOURCE_CHECKPOINT_CHANNEL);
+  assert.deepEqual(read(), [1, 1]);
 });
 
 test('over HTTP only the gateway token opens a turn, and a stop closes an open turn cleanly', async t => {

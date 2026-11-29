@@ -143,6 +143,8 @@ class GatewaySetup(unittest.TestCase):
         # The browser is his by the owner's decision of 25 November 2026: on, and not locked down.
         self.assertIn("browser", self.setup.TOOLSETS)
         self.assertNotIn("browser", self.setup.AGENT["disabled_toolsets"])
+        # Search is his too (27 November 2026): Hermes' own web toolset, not a tool of ours.
+        self.assertIn("web", self.setup.TOOLSETS)
 
     def test_config_keeps_the_owners_additions_and_never_holds_the_key(self):
         import yaml
@@ -162,6 +164,12 @@ class GatewaySetup(unittest.TestCase):
         self.assertEqual(config["tools"]["tool_search"]["enabled"], "off")
         # He drives his own Chrome window on this machine: no cloud browser, not the owner's profile.
         self.assertEqual(config["browser"], {"backend": "off", "cdp_url": "http://127.0.0.1:9222"})
+        # Search goes through the backend the owner chose; a second setup run must not drop it.
+        self.assertEqual(config["web"], {"backend": "keenable"})
+        self.setup.write_config({"model": "invented-model", "baseUrl": "http://127.0.0.1:1/v1"})
+        again = yaml.safe_load(path.read_text(encoding="utf-8"))
+        self.assertEqual(again, config, "running setup twice changes nothing")
+        self.assertIn("web", again["platform_toolsets"]["telegram"])
         desk = config["mcp_servers"]["desk"]
         self.assertEqual(Path(desk["args"][0]), ROOT / "adapters" / "mcp" / "server.py")
 
@@ -182,6 +190,22 @@ class GatewaySetup(unittest.TestCase):
         self.setup.write_env(Path(self.home.name) / ".env", {"TELEGRAM_BOT_TOKEN": "2:kept", "TELEGRAM_ALLOWED_USERS": "77"})
         kept = self.setup.gateway_env(project)
         self.assertEqual((kept["TELEGRAM_BOT_TOKEN"], kept["TELEGRAM_ALLOWED_USERS"]), ("2:kept", "77"))
+
+    def test_the_search_key_follows_the_project_and_is_never_invented(self):
+        project = {"PARTNER_MODEL_API_KEY": "invented-key", "PARTNER_OWNER_BOT_TOKEN": "1:invented", "PARTNER_OWNER_TELEGRAM_ID": "42"}
+        # No key anywhere: none is written. The key is optional in Hermes, so this is not an error.
+        self.assertNotIn("KEENABLE_API_KEY", self.setup.gateway_env(project))
+        self.assertEqual(self.setup.gateway_env(dict(project, KEENABLE_API_KEY="invented-search-key"))["KEENABLE_API_KEY"], "invented-search-key")
+        # A key already in the gateway's .env survives a setup run that has none in the project,
+        # and the project's key replaces it when the owner swaps keys there.
+        home_env = Path(self.home.name) / ".env"
+        self.setup.write_env(home_env, {"KEENABLE_API_KEY": "earlier-search-key"})
+        self.assertEqual(self.setup.gateway_env(project)["KEENABLE_API_KEY"], "earlier-search-key")
+        self.assertEqual(self.setup.gateway_env(dict(project, KEENABLE_API_KEY="next-search-key"))["KEENABLE_API_KEY"], "next-search-key")
+        self.setup.write_env(home_env, self.setup.gateway_env(dict(project, KEENABLE_API_KEY="next-search-key")))
+        written = home_env.read_text(encoding="utf-8")
+        self.assertEqual(written.count("KEENABLE_API_KEY="), 1)
+        self.assertIn("KEENABLE_API_KEY=next-search-key", written)
 
     def test_the_identity_in_chat_is_the_partners_own_plus_how_he_talks_with_the_owner(self):
         self.setup.write_soul()

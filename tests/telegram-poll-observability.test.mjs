@@ -102,3 +102,58 @@ test('poll telemetry survives a corrupt checkpoint and refuses to record a free-
     fs.rmSync(directory, { recursive: true, force: true });
   }
 });
+
+test('a reader stopped by an integrity block is recorded once, not on every tick', async () => {
+  // The block waits for an operator: no retry and no restart clears it, so every tick finds what
+  // the last one found. On a live installation that wrote 6 823 identical rows in three days.
+  const { Scheduler } = await import('../business/scheduler.mjs');
+  const { Store } = await import('../business/store.mjs');
+  const { BusinessService } = await import('../business/service.mjs');
+  const { loadConfig } = await import('../business/config.mjs');
+  const { bootstrapTelegramSource } = await import('../business/sources/telegram-readonly.mjs');
+  const os = await import('node:os'); const fs = await import('node:fs'); const path = await import('node:path');
+  const loaded = loadConfig(), sourceId = 'telegram:channel:100', INTEGRITY = 'INTEGRITY_RECONCILIATION_REQUIRED';
+  const cfg = { ...loaded, opportunity: { ...loaded.opportunity, automatic: true, allowedSourceRefs: [sourceId],
+    telegramSources: [{ accountId: '999', channelId: '100', sourceId, sourceKind: 'sanitized_fixture',
+      processingBasis: 'Invented offline test only', maxLagSeconds: 120 }] },
+    runtime: { ...loaded.runtime, enabled: false }, telegram: { ...loaded.telegram, enabled: true, liveSending: false } };
+  const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'harnes2-poll-block-'));
+  const store = new Store(directory), service = new BusinessService(store, cfg);
+  let reads = 0;
+  const scheduler = () => new Scheduler(service, { close() {} },
+    { readiness: () => ({ enabled: false, live_sending: false, connected: false, configured: false }) },
+    [{ sourceId, transport: { readDifference: async () => { reads += 1; throw Object.assign(Error('offline'), { code: 'TELEGRAM_READ_FAILED' }); } } }]);
+  const recorded = () => store.all("SELECT payload_json FROM events WHERE kind='source.telegram.poll.failed' ORDER BY id").map(row => JSON.parse(row.payload_json));
+  const set = (...pairs) => store.run(`UPDATE channel_offsets SET cursor=json_set(cursor,${pairs.map(() => '?,?').join(',')}) WHERE channel='telegram-source-v0'`, ...pairs.flat());
+  try {
+    await bootstrapTelegramSource(service, sourceId, { pts: 10, history: [] });
+    set(['$.phase', 'blocked'], ['$.confirmed_at', null], ['$.reason', INTEGRITY]);
+    const first = scheduler();
+    for (let tick = 0; tick < 4; tick++) {
+      await first.tick();
+      // The operator is still told on every pass; only the durable row is not repeated.
+      assert.equal(first.lastReason, `source_read_failed:${INTEGRITY}`);
+    }
+    assert.deepEqual(recorded(), [{ source_id: sourceId, code: INTEGRITY, checkpoint_pts: 10, phase: 'blocked', reason: INTEGRITY }]);
+    assert.equal(reads, 0, 'a blocked reader is never read past its block');
+    // Anything new about the block is a new fact and is recorded.
+    set(['$.pts', 11]);
+    await first.tick(); await first.tick();
+    assert.deepEqual(recorded().map(row => row.checkpoint_pts), [10, 11]);
+    // A restart knows nothing about what the previous process wrote: it records the block once.
+    const second = scheduler();
+    await second.tick(); await second.tick();
+    assert.equal(recorded().length, 3);
+    // Every other failure is still recorded on every attempt: a retry may find something else.
+    store.run("DELETE FROM channel_offsets WHERE channel='telegram-source-v0'");
+    await bootstrapTelegramSource(service, sourceId, { pts: 12, history: [] });
+    await second.tick(); await second.tick();
+    const later = recorded().slice(3);
+    assert.equal(reads, 2);
+    assert.deepEqual(later.map(row => row.code), ['TELEGRAM_READ_FAILED', 'TELEGRAM_READ_FAILED']);
+    // And a block that returns after the reader had worked again is recorded again.
+    set(['$.phase', 'blocked'], ['$.confirmed_at', null], ['$.reason', INTEGRITY]);
+    await second.tick(); await second.tick();
+    assert.deepEqual(recorded().slice(5).map(row => [row.code, row.checkpoint_pts]), [[INTEGRITY, 12]]);
+  } finally { store.close(); fs.rmSync(directory, { recursive: true, force: true }); }
+});

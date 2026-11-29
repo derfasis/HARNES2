@@ -19,8 +19,12 @@ import { reconcileTelegramReaders } from './sources/telegram-source-registry.mjs
 import { dueTelegramSources } from './telegram-monitoring.mjs';
 import { processAudienceAssessment } from './audience-reasoning.mjs';
 
+// The one source state that by design neither a retry nor a restart clears
+// (docs/TELEGRAM_SOURCE_RUNBOOK_V0.md): it waits for an operator.
+const INTEGRITY_BLOCK = 'INTEGRITY_RECONCILIATION_REQUIRED';
+
 export class Scheduler {
-  constructor(service, runtime, telegram, sourceReaders = []) { this.sourceReaders = sourceReaders; this.service = service; this.runtime = runtime; this.telegram = telegram; this.scoutRuntime = new ScoutRuntime(service,telegram); this.busy = false; this.reasonBusy = false; this.stopped = false; this.lastReason = null; this.sourceReadReason = null; this.activeRun = null; this.readersAbsentReported = false; this.sourceReadersState = null; this.browserPolls = new Map(); this.sourceReadFailures = new Map();
+  constructor(service, runtime, telegram, sourceReaders = []) { this.sourceReaders = sourceReaders; this.service = service; this.runtime = runtime; this.telegram = telegram; this.scoutRuntime = new ScoutRuntime(service,telegram); this.busy = false; this.reasonBusy = false; this.stopped = false; this.lastReason = null; this.sourceReadReason = null; this.activeRun = null; this.readersAbsentReported = false; this.sourceReadersState = null; this.browserPolls = new Map(); this.sourceReadFailures = new Map(); this.standingBlocks = new Map();
     // Tri-state on purpose. `false` is a claim — "a reconciliation was attempted and it failed" —
     // and a partner that has not run a pass yet has made no such claim. Reporting `false` at cold
     // start told the operator the partner was broken when the only true thing was that it had not
@@ -251,7 +255,7 @@ export class Scheduler {
             try { researchAttempts = await this.service.exclusive(() => this.service.store.transaction(() => this.service.executive.beginPoll(sourceId))); }
             catch { this.executiveHealthy = false; executiveHealthy = false; this.executiveState = { disposition: 'receipt_failed' }; }
           }
-          try { pollResult = await pollSource(this.service, sourceId, transport); this.sourceReadFailures.delete(sourceId); }
+          try { pollResult = await pollSource(this.service, sourceId, transport); this.sourceReadFailures.delete(sourceId); this.standingBlocks.delete(sourceId); }
           catch (error) {
             pollFailed = true;
             // A poll that fails silently is a source that can end up blocked with no evidence
@@ -277,7 +281,17 @@ export class Scheduler {
             this.sourceReadFailures.set(sourceId, code);
             sourceReadFailure={ source_id:sourceId, code,
               checkpoint_pts:state?.pts ?? null, phase:state?.phase ?? null, reason:state?.reason ?? null };
-            try { await this.service.exclusive(() => this.service.store.transaction(
+            // A reader stopped by a failed integrity check stays stopped until an operator restores
+            // it: neither a retry nor a restart clears it, so every later tick finds exactly what the
+            // last one found. Writing that down each time added thousands of identical rows a day to
+            // durable storage without one new fact (6 823 in three days on the owner's machine). The
+            // standing block is recorded once per process, and again as soon as anything about it
+            // changes; any other failure is still recorded on every attempt, as before.
+            const evidence=JSON.stringify(sourceReadFailure);
+            const integrityBlock=code===INTEGRITY_BLOCK && state?.phase==='blocked' && state.reason===INTEGRITY_BLOCK;
+            const alreadyRecorded=integrityBlock && this.standingBlocks.get(sourceId)===evidence;
+            if (integrityBlock) this.standingBlocks.set(sourceId, evidence); else this.standingBlocks.delete(sourceId);
+            if (!alreadyRecorded) try { await this.service.exclusive(() => this.service.store.transaction(
               // Filed under the transport that actually failed, so a browser failure is never
               // recorded as a Telegram one and the two histories stay separately readable.
               () => this.service.store.event(cfg.partnerId, null, pollFailureKind(this.service, sourceId), 'system', sourceReadFailure))); }
