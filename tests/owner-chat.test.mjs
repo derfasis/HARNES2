@@ -243,6 +243,8 @@ test('a source whose reader has stopped is not shown to the partner as a source 
   const { switches, note } = (await h.tool('partner_get_context', {})).system;
   assert.deepEqual([switches.public_sources_read, switches.public_sources_stopped], [1, 1]);
   assert.match(note, /public_sources_stopped/);
+  // And that his hands - browser and search - exist in the chat only, not in a desk run.
+  assert.match(note, /desk_runs.*браузера и поиска там нет/);
   // A checkpoint nobody can read is not evidence that the source is being read.
   h.store.run('UPDATE channel_offsets SET cursor=? WHERE channel=?', '{not json', SOURCE_CHECKPOINT_CHANNEL);
   assert.deepEqual(read(), [1, 1]);
