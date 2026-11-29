@@ -218,5 +218,44 @@ class GatewaySetup(unittest.TestCase):
         self.assertLess(len(soul), 20000, "Hermes truncates a longer identity file")
 
 
+class ChatCheck(unittest.TestCase):
+    """The engineer's real-turn check must not touch the owner's memory or leave the gateway's secrets behind."""
+
+    def setUp(self):
+        self.check = load("owner_gateway_check_under_test", GATEWAY / "check.py")
+        self.work = tempfile.TemporaryDirectory()
+        self.addCleanup(self.work.cleanup)
+        self.live, self.home = Path(self.work.name) / "live", Path(self.work.name) / "copy"
+        (self.live / "plugins" / "partner-desk").mkdir(parents=True); (self.live / "hindsight").mkdir(); self.home.mkdir()
+        (self.live / "config.yaml").write_text("model:\n  default: invented\n", encoding="utf-8")
+        (self.live / ".env").write_text("TELEGRAM_BOT_TOKEN=1:invented\n", encoding="utf-8")
+        (self.live / "SOUL.md").write_text("# Digital AI Partner\n", encoding="utf-8")
+        (self.live / "plugins" / "partner-desk" / "__init__.py").write_text("# plugin\n", encoding="utf-8")
+        self.memory = {"mode": "local_external", "api_url": "http://127.0.0.1:9", "bank_id": "hermes", "recall_sync": True}
+        (self.live / "hindsight" / "config.json").write_text(json.dumps(self.memory), encoding="utf-8")
+
+    def test_the_turn_runs_on_a_copy_with_a_throwaway_memory_bank(self):
+        returned = self.check.prepare(self.live, self.home, "check-invented")
+        self.assertEqual(returned, self.memory)
+        for name in ("config.yaml", ".env", "SOUL.md", "plugins/partner-desk/__init__.py"):
+            self.assertEqual((self.home / name).read_bytes(), (self.live / name).read_bytes(), name)
+        self.assertEqual(json.loads((self.home / "hindsight" / "config.json").read_text(encoding="utf-8")), dict(self.memory, bank_id="check-invented"))
+        # The owner's own memory settings are read, never rewritten.
+        self.assertEqual(json.loads((self.live / "hindsight" / "config.json").read_text(encoding="utf-8")), self.memory)
+        # Sessions, logs and Hermes' own notes of the live home are not carried into the check.
+        self.assertEqual(sorted(path.name for path in self.home.iterdir()), [".env", "SOUL.md", "config.yaml", "hindsight", "plugins"])
+
+    def test_cleanup_removes_the_copy_and_says_what_it_could_not_remove(self):
+        self.check.prepare(self.live, self.home, "check-invented")
+        # Nothing listens at the memory address: the bank cannot be deleted, and that is reported.
+        left = self.check.cleanup(self.home, self.memory, "check-invented")
+        self.assertEqual(left, ["memory bank check-invented (delete it by hand)"])
+        self.assertFalse(self.home.exists(), "the copy of the gateway's .env is gone with the folder")
+        self.assertTrue((self.live / ".env").is_file(), "the live home is never removed")
+        # Without a memory server configured there is nothing to delete and nothing to report.
+        self.home.mkdir(); self.check.prepare(self.live, self.home, "check-other")
+        self.assertEqual(self.check.cleanup(self.home, {}, "check-other"), [])
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -7,7 +7,11 @@ the partner-desk plugin, and leaves out the host/terminal environment block the 
 rejects (adapters/hermes/prompt_scope.py), exactly as the partner's desk runs do.
 
 Without arguments it runs the gateway. With arguments it runs that Hermes command in the same home
-and scope, e.g. `launch.py memory status` or a one-shot `launch.py -z "..."` for a check.
+and scope, e.g. `launch.py memory status` or `launch.py auth add openai-codex --type oauth`.
+
+Do not check the chat with a one-shot `launch.py -z "..."`: that is Hermes' CLI platform with its
+own prompt blocks and tools, it writes into the live sessions and memory, and the model route
+refused it. A real turn of the chat for a check is check.py in this folder.
 """
 import os
 import sys

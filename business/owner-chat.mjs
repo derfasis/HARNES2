@@ -100,7 +100,7 @@ export class OwnerChat {
         audience_research: cfg.audience?.enabled === true, source_scout: cfg.scout?.enabled === true },
       counts: { people: store.get('SELECT COUNT(*) AS n FROM persons WHERE partner_id=?', cfg.partnerId).n,
         tasks_waiting_for_owner: store.get(`SELECT COUNT(*) AS n FROM tasks WHERE partner_id=? AND status='proposed'`, cfg.partnerId).n },
-      note: 'Сервис читает разрешённые чаты и готовит черновики; сам он людям не отправляет (telegram_sending_from_service). Твои руки вовне — твой браузер и аккаунты, в которые владелец в нём вошёл. Выключенное включает владелец: скажи ему, что нужно и зачем. Остановленный источник (public_sources_stopped) не читается, пока его не восстановят: не рассчитывай на него и скажи об этом владельцу.',
+      note: 'Сервис читает разрешённые чаты и готовит черновики; сам он людям не отправляет (telegram_sending_from_service). Твои руки вовне — твой браузер и аккаунты, в которые владелец в нём вошёл. Выключенное включает владелец: скажи ему, что нужно и зачем. Остановленный источник (public_sources_stopped) не читается, пока его не восстановят: не рассчитывай на него и скажи об этом владельцу. За столом (desk_runs) у тебя только инструменты сервиса: браузера и поиска там нет, они есть только в чате.',
     };
   }
 
