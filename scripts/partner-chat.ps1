@@ -1,4 +1,4 @@
-param(
+﻿param(
     [ValidateSet('Setup', 'Start', 'Stop', 'Status', 'Browser', 'Login')]
     [string]$Action = 'Status'
 )
@@ -89,28 +89,48 @@ if ($Action -eq 'Login') {
     # openai-codex`): the owner confirms a one-time code on OpenAI's page and Hermes keeps its own
     # session in the gateway home, apart from the Codex app's. Signing in does not change the
     # model the chat uses: that switch is a separate step, made after a real request succeeds.
+    # The owner reads this window, so it speaks Russian (the file is UTF-8 with a BOM for that).
     foreach ($required in @($python, $launch, (Join-Path $gatewayHome 'config.yaml'))) {
         if (-not (Test-Path -LiteralPath $required)) { throw "Missing: $required. Run: powershell -File scripts\partner-chat.ps1 -Action Setup" }
     }
     New-Item -ItemType Directory -Force -Path $logDir | Out-Null
     $env:PYTHONUTF8 = '1'; $env:PYTHONIOENCODING = 'utf-8'
-    Write-Host 'ChatGPT sign-in for the partner (Hermes, device code).'
-    Write-Host 'A page of OpenAI opens in your browser. Sign in to the account with the subscription'
-    Write-Host 'and type the code shown below. The code is valid for 15 minutes.'
-    Write-Host ''
-    Start-Process 'https://auth.openai.com/codex/device'
-    # Hermes prints the code on stdout with colour codes; they are removed so the code is read as it is.
-    # Its warnings go to a log, not to the window. The token itself is never printed.
+    $page = 'https://auth.openai.com/codex/device'
+    Write-Host 'Подключение подписки ChatGPT партнёру.' -ForegroundColor Cyan
+    Write-Host 'Через несколько секунд здесь появится код и откроется страница OpenAI.'
+    # Hermes prints its English instructions and the code on stdout, with colour codes. The first
+    # sign-in attempts failed because the page opened over this window and the code was never seen:
+    # so the code is shown large, copied to the clipboard, and only then is the page opened.
+    # Hermes' warnings go to a log, not to the window. The token itself is never printed.
     $ErrorActionPreference = 'Continue'
-    & $python -u $launch auth add openai-codex --type oauth 2>> (Join-Path $logDir 'chat-login.err.log') |
-        ForEach-Object { $_ -replace "$([char]27)\[[0-9;]*m", '' }
+    & $python -u $launch auth add openai-codex --type oauth 2>> (Join-Path $logDir 'chat-login.err.log') | ForEach-Object {
+        $line = $_ -replace "$([char]27)\[[0-9;]*m", ''
+        if ($line -match '^\s*([A-Z0-9]{4}-[A-Z0-9]{4,6})\s*$') {
+            $code = $Matches[1]
+            try { Set-Clipboard -Value $code } catch { }
+            Write-Host ''
+            Write-Host "        КОД:   $code" -ForegroundColor Yellow
+            Write-Host ''
+            Write-Host '1. На открывшейся странице OpenAI войди в аккаунт с подпиской ChatGPT.'
+            Write-Host '2. Вставь код (он уже скопирован: Ctrl+V) и подтверди.'
+            Write-Host "   Если после входа страница не спрашивает код, открой её ещё раз: $page"
+            Write-Host ''
+            Write-Host 'Код действует 15 минут. Это окно не закрывай: оно ждёт подтверждения.'
+            Start-Process $page
+        } elseif ($line -match '^Added ') {
+            Write-Host ''
+            Write-Host 'Подписка подключена.' -ForegroundColor Green
+        } elseif ($line.Trim() -and $line -notmatch '^To continue|^\s*\d\. |^\s*https://|^Waiting for sign-in') {
+            Write-Host $line -ForegroundColor DarkGray
+        }
+    }
     if ($LASTEXITCODE -ne 0) {
         Write-Host ''
-        Write-Host 'Sign-in was not completed. Run this again: every run gives a new code.'
+        Write-Host 'Не получилось: код не был подтверждён. Запусти ещё раз: каждый запуск даёт новый код.' -ForegroundColor Red
+        Write-Host 'Если страница OpenAI отказала, пришли инженеру её снимок.'
         exit 1
     }
-    Write-Host ''
-    Write-Host "Signed in. The chat still uses its current model: tell the engineer, he switches it and checks it."
+    Write-Host 'Напиши инженеру «вошёл»: он переключит партнёра на подписку и проверит настоящим запросом.'
     exit 0
 }
 

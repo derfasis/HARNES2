@@ -191,6 +191,33 @@ class GatewaySetup(unittest.TestCase):
         kept = self.setup.gateway_env(project)
         self.assertEqual((kept["TELEGRAM_BOT_TOKEN"], kept["TELEGRAM_ALLOWED_USERS"]), ("2:kept", "77"))
 
+    def test_the_chat_can_use_the_owners_subscription_instead_of_the_desks_route(self):
+        import yaml
+
+        desk = {"model": "invented-model", "baseUrl": "http://127.0.0.1:1/v1"}
+        key_route = {"default": "invented-model", "provider": "custom", "base_url": "http://127.0.0.1:1/v1", "api_key": "${PARTNER_MODEL_API_KEY}"}
+        self.assertEqual(self.setup.chat_route(desk), key_route)
+        self.assertEqual(self.setup.chat_route(desk, {}), key_route)
+        # Another model on the desk's own endpoint is still the key route.
+        self.assertEqual(self.setup.chat_route(desk, {"provider": "custom", "model": "other-model"}), dict(key_route, default="other-model"))
+        # The subscription is Hermes' own provider: its address, and no key at all.
+        subscription = self.setup.chat_route(desk, {"provider": "openai-codex", "model": " invented-gpt "})
+        self.assertEqual(subscription, {"default": "invented-gpt", "provider": "openai-codex", "base_url": "https://chatgpt.com/backend-api/codex"})
+        for wrong in ({"provider": "openai-codex"}, {"provider": "openai-codex", "model": "  "}, {"provider": "someone-else", "model": "x"}):
+            with self.assertRaises(SystemExit):
+                self.setup.chat_route(desk, wrong)
+        # Switching the installed chat over drops the key reference of the route it leaves, and back.
+        path = Path(self.home.name) / "config.yaml"
+        self.setup.write_config(desk)
+        self.assertEqual(yaml.safe_load(path.read_text(encoding="utf-8"))["model"], key_route)
+        self.setup.write_config(desk, {"provider": "openai-codex", "model": "invented-gpt"})
+        switched = yaml.safe_load(path.read_text(encoding="utf-8"))
+        self.assertEqual(switched["model"], subscription)
+        self.assertNotIn("PARTNER_MODEL_API_KEY", json.dumps(switched["model"]))
+        self.assertIn("web", switched["platform_toolsets"]["telegram"], "nothing else about the chat changes with the route")
+        self.setup.write_config(desk)
+        self.assertEqual(yaml.safe_load(path.read_text(encoding="utf-8"))["model"], key_route)
+
     def test_the_search_key_follows_the_project_and_is_never_invented(self):
         project = {"PARTNER_MODEL_API_KEY": "invented-key", "PARTNER_OWNER_BOT_TOKEN": "1:invented", "PARTNER_OWNER_TELEGRAM_ID": "42"}
         # No key anywhere: none is written. The key is optional in Hermes, so this is not an error.
@@ -245,6 +272,15 @@ class ChatCheck(unittest.TestCase):
         # Sessions, logs and Hermes' own notes of the live home are not carried into the check.
         self.assertEqual(sorted(path.name for path in self.home.iterdir()), [".env", "SOUL.md", "config.yaml", "hindsight", "plugins"])
 
+    def test_another_route_is_tried_on_the_copy_and_never_written_to_the_live_home(self):
+        import yaml
+
+        before = (self.live / "config.yaml").read_bytes()
+        self.check.prepare(self.live, self.home, "check-invented", "openai-codex:invented-gpt")
+        tried = yaml.safe_load((self.home / "config.yaml").read_text(encoding="utf-8"))
+        self.assertEqual(tried["model"], {"default": "invented-gpt", "provider": "openai-codex", "base_url": "https://chatgpt.com/backend-api/codex"})
+        self.assertEqual((self.live / "config.yaml").read_bytes(), before, "the chat itself keeps its route until setup changes it")
+
     def test_cleanup_removes_the_copy_and_says_what_it_could_not_remove(self):
         self.check.prepare(self.live, self.home, "check-invented")
         # Nothing listens at the memory address: the bank cannot be deleted, and that is reported.
@@ -255,6 +291,35 @@ class ChatCheck(unittest.TestCase):
         # Without a memory server configured there is nothing to delete and nothing to report.
         self.home.mkdir(); self.check.prepare(self.live, self.home, "check-other")
         self.assertEqual(self.check.cleanup(self.home, {}, "check-other"), [])
+
+    def test_a_sign_in_renewed_during_the_check_goes_back_to_the_gateway(self):
+        store = self.live / "auth.json"
+        # No sign-in store: nothing to carry, nothing to return.
+        self.assertIsNone(self.check.carry_auth(self.live, self.home))
+        self.assertIsNone(self.check.return_auth(self.live, self.home, None))
+        store.write_text('{"session": "first"}', encoding="utf-8")
+        carried = self.check.carry_auth(self.live, self.home)
+        self.assertEqual((self.home / "auth.json").read_bytes(), carried)
+        # The turn changed nothing: the gateway's store is left exactly as it was.
+        self.assertIsNone(self.check.return_auth(self.live, self.home, carried))
+        self.assertEqual(store.read_text(encoding="utf-8"), '{"session": "first"}')
+        self.assertFalse((self.home / "auth.json").exists(), "the copy of the sign-in never outlives the check")
+        # The turn renewed the session: the gateway gets the renewed one, or its own would be dead.
+        carried = self.check.carry_auth(self.live, self.home)
+        (self.home / "auth.json").write_text('{"session": "renewed in the check"}', encoding="utf-8")
+        self.assertIsNone(self.check.return_auth(self.live, self.home, carried))
+        self.assertEqual(store.read_text(encoding="utf-8"), '{"session": "renewed in the check"}')
+        self.assertEqual(sorted(path.name for path in self.live.iterdir() if path.name.startswith("auth")), ["auth.json"])
+        # Both changed: the gateway's own store is not overwritten, and the engineer is told.
+        carried = self.check.carry_auth(self.live, self.home)
+        (self.home / "auth.json").write_text('{"session": "renewed in the check again"}', encoding="utf-8")
+        store.write_text('{"session": "renewed by the gateway"}', encoding="utf-8")
+        self.assertIn("npm run chat:login", self.check.return_auth(self.live, self.home, carried))
+        self.assertEqual(store.read_text(encoding="utf-8"), '{"session": "renewed by the gateway"}')
+        # And cleanup removes a sign-in copy that was never returned (a crash in between).
+        self.check.carry_auth(self.live, self.home)
+        self.check.cleanup(self.home, {}, "check-none")
+        self.assertFalse(self.home.exists())
 
 
 if __name__ == "__main__":
