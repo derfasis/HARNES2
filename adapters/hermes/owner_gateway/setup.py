@@ -42,6 +42,10 @@ AGENT = {"tool_use_enforcement": False, "execution_guidance": False, "task_compl
 # Keenable, one of the web backends Hermes ships, as the backend.
 TOOLSETS = ["memory", "session_search", "todo", "clarify", "browser", "web"]
 WEB_BACKEND = "keenable"
+# The chat may use another model route than the desk (owner decision, 2026-11-28: his ChatGPT
+# subscription instead of the Google pool). That route is Hermes' own `openai-codex` provider, and
+# the address is the one Hermes writes itself when that provider is chosen in `hermes model`.
+SUBSCRIPTION, SUBSCRIPTION_URL = "openai-codex", "https://chatgpt.com/backend-api/codex"
 
 
 def say(text: str) -> None:
@@ -84,6 +88,26 @@ def runtime() -> dict:
     return config
 
 
+def owner_chat() -> dict:
+    """`ownerChat` in config/local.json: the chat's own model route. Absent means the desk's route."""
+    local = ROOT / "config" / "local.json"
+    chat = json.loads(local.read_text(encoding="utf-8-sig")).get("ownerChat", {}) if local.is_file() else {}
+    return chat if isinstance(chat, dict) else {}
+
+
+def chat_route(model: dict, chat: dict | None = None) -> dict:
+    """The `model` section of the gateway's config.yaml for the route the chat uses."""
+    chat = chat or {}
+    provider = chat.get("provider") or "custom"
+    if provider == "custom":
+        # The key itself stays in .env; Hermes expands the reference.
+        return {"default": chat.get("model") or model["model"], "provider": "custom", "base_url": model["baseUrl"], "api_key": "${PARTNER_MODEL_API_KEY}"}
+    if provider != SUBSCRIPTION or not isinstance(chat.get("model"), str) or not chat["model"].strip():
+        sys.exit(f"ownerChat in config/local.json: provider is 'custom' or '{SUBSCRIPTION}', and '{SUBSCRIPTION}' needs a model name.")
+    # No key: the subscription's session is Hermes' own sign-in (npm run chat:login), kept in auth.json.
+    return {"default": chat["model"].strip(), "provider": SUBSCRIPTION, "base_url": SUBSCRIPTION_URL}
+
+
 def gateway_env(project: dict[str, str]) -> dict[str, str]:
     """The bot and the one person it answers. Both come from the owner; nothing is guessed."""
     current = read_env(HOME / ".env")
@@ -110,15 +134,13 @@ def gateway_env(project: dict[str, str]) -> dict[str, str]:
     return env
 
 
-def write_config(model: dict) -> None:
+def write_config(model: dict, chat: dict | None = None) -> None:
     import yaml  # ships with Hermes
 
     path = HOME / "config.yaml"
     current = yaml.safe_load(path.read_text(encoding="utf-8")) if path.is_file() else None
     python = ROOT / ".venv" / ("Scripts/python.exe" if os.name == "nt" else "bin/python")
     wanted = {
-        # The key itself stays in .env; Hermes expands the reference.
-        "model": {"default": model["model"], "provider": "custom", "base_url": model["baseUrl"], "api_key": "${PARTNER_MODEL_API_KEY}"},
         "platform_toolsets": {"telegram": TOOLSETS},
         "agent": AGENT,
         "tools": {"tool_search": {"enabled": "off"}},
@@ -134,7 +156,10 @@ def write_config(model: dict) -> None:
         # The partner's own desk: the existing MCP adapter over the business service.
         "mcp_servers": {"desk": {"command": str(python), "args": [str(ROOT / "adapters" / "mcp" / "server.py")], "timeout": 90, "connect_timeout": 30}},
     }
-    path.write_text(yaml.safe_dump(merged(current if isinstance(current, dict) else {}, wanted), allow_unicode=True, sort_keys=False), encoding="utf-8")
+    config = merged(current if isinstance(current, dict) else {}, wanted)
+    # Replaced whole, not merged: a route that needs no key must not keep the previous route's key.
+    config["model"] = chat_route(model, chat)
+    path.write_text(yaml.safe_dump(config, allow_unicode=True, sort_keys=False), encoding="utf-8")
 
 
 def body(path: Path) -> str:
@@ -212,7 +237,7 @@ def main() -> None:
     HOME.mkdir(parents=True, exist_ok=True)
     env = gateway_env(project)
     write_env(HOME / ".env", env)
-    write_config(model)
+    write_config(model, owner_chat())
     write_soul()
     install_plugin()
     say("Hermes home: data/hermes-gateway (config, identity, partner-desk plugin).")

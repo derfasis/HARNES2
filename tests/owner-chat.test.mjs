@@ -230,6 +230,16 @@ test('what the partner is shown in chat: his notebook and where the work stands,
   assert.equal(h.chat.situation().includes('Ход в чате'), false);
 });
 
+test('a chat run is recorded under the model the chat runs on, not the desk model', async t => {
+  const h = harness(t);
+  h.config.runtime.model = 'invented-desk-model';
+  await h.chat.begin({ turn_id: 'turn-desk-route' }); await h.expect(); await h.chat.end({ turn_id: 'turn-desk-route' });
+  // The owner moved the chat to his subscription: the desk keeps its route, the chat has its own.
+  h.config.ownerChat = { provider: 'openai-codex', model: 'invented-chat-model' };
+  await h.chat.begin({ turn_id: 'turn-own-route' }); await h.expect({ title: 'Второй ход' }); await h.chat.end({ turn_id: 'turn-own-route' });
+  assert.deepEqual(h.runs().map(run => run.model), ['invented-desk-model', 'invented-chat-model']);
+});
+
 test('a source whose reader has stopped is not shown to the partner as a source he reads', async t => {
   const h = harness(t), [healthy, stopped] = ['telegram:channel:41', 'telegram:channel:42'];
   const read = () => { const { switches } = h.chat.system(); return [switches.public_sources_read, switches.public_sources_stopped]; };

@@ -176,7 +176,9 @@ export class OwnerChat {
       // not known here and is not this service's spending, so the run is marked `external`: it is
       // never shown as a known zero, and it does not stand in the desk's way as an unpaid bill.
       store.run('INSERT INTO runs(id,partner_id,task_id,conversation_id,status,runtime,model,context_json,cost_status,created_at) VALUES(?,?,?,?,?,?,?,?,?,?)',
-        runId, cfg.partnerId, null, null, 'running', OWNER_CHAT_RUNTIME, cfg.runtime.model || 'hermes-gateway',
+        // The chat may run on its own model route (`ownerChat` in config/local.json); a chat run is
+        // recorded under the model that answered it, not under the desk's.
+        runId, cfg.partnerId, null, null, 'running', OWNER_CHAT_RUNTIME, cfg.ownerChat?.model || cfg.runtime.model || 'hermes-gateway',
         JSON.stringify({ schema_version: 1, origin: 'owner_chat', turn_id: turn.id, session_id: turn.sessionId, opened_at: turn.openedAt }), 'external', now());
       this.service.control.bindRun(runId);
       store.event(cfg.partnerId, null, 'run.started', 'system', { run_id: runId, origin: 'owner_chat' });
