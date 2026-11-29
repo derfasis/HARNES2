@@ -4,7 +4,7 @@ Nothing here is a second Hermes or a second memory. It writes the files Hermes a
 read themselves, with their own installers and setup functions where they exist:
 
 * data/hermes-gateway   - the Hermes home: config.yaml, .env, SOUL.md, the partner-desk plugin,
-                          the Hindsight client Hermes pins, the memory provider settings;
+                          the Hindsight client Hermes pins, the memory provider settings, search;
 * data/hindsight/venv   - Hindsight as a local server in its own environment, so the pinned
                           Hermes environment (.venv) is never changed by it.
 
@@ -34,11 +34,14 @@ MEMORY_MODEL = "gemini-3-flash"
 # profile, started by scripts/partner-chat.ps1; the owner signs in there himself.
 BROWSER_PORT = 9222
 # The same Hermes switches the partner's desk runs use (adapters/hermes/runner.py): he has no
-# terminal and no files, so Hermes' guidance for coding agents is off. Memory and his browser stay on.
+# terminal and no files, so Hermes' guidance for coding agents is off. Memory, his browser and search stay on.
 AGENT = {"tool_use_enforcement": False, "execution_guidance": False, "task_completion_guidance": False,
          "parallel_tool_call_guidance": False, "environment_probe": False, "bot_mode_protocol": False, "coding_context": "off",
          "disabled_toolsets": ["terminal", "file", "code_execution", "computer_use", "delegation", "cronjob", "coding"]}
-TOOLSETS = ["memory", "session_search", "todo", "clarify", "browser"]
+# Search (owner decision, 2026-11-27): Hermes' own `web` toolset - search and page reading - with
+# Keenable, one of the web backends Hermes ships, as the backend.
+TOOLSETS = ["memory", "session_search", "todo", "clarify", "browser", "web"]
+WEB_BACKEND = "keenable"
 
 
 def say(text: str) -> None:
@@ -94,10 +97,17 @@ def gateway_env(project: dict[str, str]) -> dict[str, str]:
     key = project.get("PARTNER_MODEL_API_KEY", "")
     if not key:
         sys.exit("PARTNER_MODEL_API_KEY is missing in .env.")
-    return {"TELEGRAM_BOT_TOKEN": token, "TELEGRAM_ALLOWED_USERS": owner,
-            # Hermes delivers its own notices to a home channel; the only place is the owner's chat.
-            "TELEGRAM_HOME_CHANNEL": current.get("TELEGRAM_HOME_CHANNEL") or owner.split(",")[0].strip(),
-            "PARTNER_MODEL_API_KEY": key, "HINDSIGHT_TIMEOUT": current.get("HINDSIGHT_TIMEOUT", "120")}
+    env = {"TELEGRAM_BOT_TOKEN": token, "TELEGRAM_ALLOWED_USERS": owner,
+           # Hermes delivers its own notices to a home channel; the only place is the owner's chat.
+           "TELEGRAM_HOME_CHANNEL": current.get("TELEGRAM_HOME_CHANNEL") or owner.split(",")[0].strip(),
+           "PARTNER_MODEL_API_KEY": key, "HINDSIGHT_TIMEOUT": current.get("HINDSIGHT_TIMEOUT", "120")}
+    # The search key is the project's to change: when one runs out the owner puts the next into
+    # .env and runs this again. The key is optional in Hermes, so a missing one is not an error
+    # here; search without a key has not been tried on this installation.
+    search = project.get("KEENABLE_API_KEY") or current.get("KEENABLE_API_KEY", "")
+    if search:
+        env["KEENABLE_API_KEY"] = search
+    return env
 
 
 def write_config(model: dict) -> None:
@@ -115,6 +125,7 @@ def write_config(model: dict) -> None:
         # backend "off" selects Hermes' built-in browser tools. Its default driver runs model-written
         # Python on this machine and is only offered together with a terminal, which he does not have.
         "browser": {"backend": "off", "cdp_url": f"http://127.0.0.1:{BROWSER_PORT}"},
+        "web": {"backend": WEB_BACKEND},
         "checkpoints": {"enabled": False},
         "memory": {"provider": "hindsight"},
         # Hermes' first-message offer to "build a profile" of the user: the owner is not a new user.

@@ -24,6 +24,7 @@
     "chat:start": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/partner-chat.ps1 -Action Start",
     "chat:stop": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/partner-chat.ps1 -Action Stop",
     "chat:status": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/partner-chat.ps1 -Action Status",
+    "chat:login": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/partner-chat.ps1 -Action Login",
     "test:engagement": "node --test tests/engagement.test.mjs tests/engagement-ui.test.mjs",
     "test:engagement:isolated": "node scripts/test-engagement-isolated.mjs"
   },

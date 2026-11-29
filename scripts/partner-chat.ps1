@@ -1,5 +1,5 @@
 param(
-    [ValidateSet('Setup', 'Start', 'Stop', 'Status', 'Browser')]
+    [ValidateSet('Setup', 'Start', 'Stop', 'Status', 'Browser', 'Login')]
     [string]$Action = 'Status'
 )
 # The owner's chat with the partner: Hermes' own Telegram gateway plus its Hindsight memory server.
@@ -82,6 +82,36 @@ if ($Action -eq 'Setup') {
     $env:PYTHONUTF8 = '1'; $env:PYTHONIOENCODING = 'utf-8'
     & $python $setup
     exit $LASTEXITCODE
+}
+
+if ($Action -eq 'Login') {
+    # The owner's ChatGPT subscription for the chat. This is Hermes' own sign-in (`hermes auth add
+    # openai-codex`): the owner confirms a one-time code on OpenAI's page and Hermes keeps its own
+    # session in the gateway home, apart from the Codex app's. Signing in does not change the
+    # model the chat uses: that switch is a separate step, made after a real request succeeds.
+    foreach ($required in @($python, $launch, (Join-Path $gatewayHome 'config.yaml'))) {
+        if (-not (Test-Path -LiteralPath $required)) { throw "Missing: $required. Run: powershell -File scripts\partner-chat.ps1 -Action Setup" }
+    }
+    New-Item -ItemType Directory -Force -Path $logDir | Out-Null
+    $env:PYTHONUTF8 = '1'; $env:PYTHONIOENCODING = 'utf-8'
+    Write-Host 'ChatGPT sign-in for the partner (Hermes, device code).'
+    Write-Host 'A page of OpenAI opens in your browser. Sign in to the account with the subscription'
+    Write-Host 'and type the code shown below. The code is valid for 15 minutes.'
+    Write-Host ''
+    Start-Process 'https://auth.openai.com/codex/device'
+    # Hermes prints the code on stdout with colour codes; they are removed so the code is read as it is.
+    # Its warnings go to a log, not to the window. The token itself is never printed.
+    $ErrorActionPreference = 'Continue'
+    & $python -u $launch auth add openai-codex --type oauth 2>> (Join-Path $logDir 'chat-login.err.log') |
+        ForEach-Object { $_ -replace "$([char]27)\[[0-9;]*m", '' }
+    if ($LASTEXITCODE -ne 0) {
+        Write-Host ''
+        Write-Host 'Sign-in was not completed. Run this again: every run gives a new code.'
+        exit 1
+    }
+    Write-Host ''
+    Write-Host "Signed in. The chat still uses its current model: tell the engineer, he switches it and checks it."
+    exit 0
 }
 
 if ($Action -eq 'Stop') {
