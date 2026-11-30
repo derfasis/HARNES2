@@ -45,7 +45,14 @@ function Start-PartnerBrowser {
         "$env:LOCALAPPDATA\Google\Chrome\Application\chrome.exe") | Where-Object { $_ -and (Test-Path -LiteralPath $_) } | Select-Object -First 1
     if (-not $chrome) { Write-Host "Google Chrome was not found: the partner's browser is not started."; return }
     New-Item -ItemType Directory -Force -Path $browserProfile | Out-Null
-    Start-Process -FilePath $chrome -ArgumentList @("--remote-debugging-port=$browserPort", ('--user-data-dir="' + $browserProfile + '"'), '--no-first-run', '--no-default-browser-check', $browserHome) | Out-Null
+    # He gets his browser back as he left it. Started plainly, Chrome opens one page and forgets the
+    # rest: the tabs of his other venues, and every sign-in kept in a session cookie, so after each
+    # restart of the machine YOVI asked the owner for the 2FA code again and the Telegram tab was gone.
+    # --restore-last-session brings back both the tabs and those cookies. A profile that has no
+    # session yet (the first start) opens the cabinet instead.
+    $arguments = @("--remote-debugging-port=$browserPort", ('--user-data-dir="' + $browserProfile + '"'), '--no-first-run', '--no-default-browser-check')
+    $arguments += if (Test-Path -LiteralPath (Join-Path $browserProfile 'Default\Sessions')) { '--restore-last-session' } else { $browserHome }
+    Start-Process -FilePath $chrome -ArgumentList $arguments | Out-Null
     for ($attempt = 0; $attempt -lt 40 -and -not (Test-Listening $browserPort); $attempt++) { Start-Sleep -Milliseconds 250 }
 }
 
