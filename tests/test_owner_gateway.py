@@ -166,6 +166,10 @@ class GatewaySetup(unittest.TestCase):
         self.assertEqual(config["browser"], {"backend": "off", "cdp_url": "http://127.0.0.1:9222"})
         # Search goes through the backend the owner chose; a second setup run must not drop it.
         self.assertEqual(config["web"], {"backend": "keenable"})
+        # Voice messages: the owner's language, on the processor. Left to itself Hermes picked the
+        # graphics card, failed on a missing CUDA library, and its language hint is English.
+        language = json.loads((ROOT / "partner" / "profile.json").read_text(encoding="utf-8"))["language"]
+        self.assertEqual(config["stt"], {"language": language, "local": {"model": "small", "device": "cpu", "compute_type": "int8", "language": language}})
         self.setup.write_config({"model": "invented-model", "baseUrl": "http://127.0.0.1:1/v1"})
         again = yaml.safe_load(path.read_text(encoding="utf-8"))
         self.assertEqual(again, config, "running setup twice changes nothing")
@@ -217,6 +221,57 @@ class GatewaySetup(unittest.TestCase):
         self.assertIn("web", switched["platform_toolsets"]["telegram"], "nothing else about the chat changes with the route")
         self.setup.write_config(desk)
         self.assertEqual(yaml.safe_load(path.read_text(encoding="utf-8"))["model"], key_route)
+
+    def test_the_memory_follows_the_route_the_project_names_and_otherwise_stays_the_owners(self):
+        import io
+        import sys
+        import types
+
+        desk = {"model": "invented-model", "baseUrl": "http://127.0.0.1:1/v1"}
+        default = self.setup.memory_request(desk, "invented-key")
+        self.assertEqual(default["route"], {"HINDSIGHT_API_LLM_PROVIDER": "openai", "HINDSIGHT_API_LLM_BASE_URL": "http://127.0.0.1:1/v1",
+                                            "HINDSIGHT_API_LLM_API_KEY": "invented-key", "HINDSIGHT_API_LLM_MODEL": self.setup.MEMORY_MODEL})
+        self.assertIs(default["enforce"], False)
+        named = self.setup.memory_request(desk, "invented-key", {"memory": {"provider": "chatgpt", "model": " invented-small "}})
+        # The subscription route carries neither the desk's key nor its address.
+        self.assertEqual(named["route"], {"HINDSIGHT_API_LLM_PROVIDER": "chatgpt", "HINDSIGHT_API_LLM_MODEL": "invented-small"})
+        self.assertIs(named["enforce"], True)
+        self.assertNotIn("invented-key", json.dumps(named))
+        for wrong in ({"memory": {"provider": "chatgpt"}}, {"memory": {"provider": "openai-codex", "model": "x"}}):
+            with self.assertRaises(SystemExit):
+                self.setup.memory_request(desk, "invented-key", wrong)
+
+        # The profile step itself, against a stand-in for Hindsight's profile manager.
+        profiles, written = {}, []
+
+        class Manager:
+            def profile_exists(self, name): return name in profiles
+            def load_profile_config(self, name): return dict(profiles[name])
+            def create_profile(self, name, port, config): profiles[name] = {**config, "HINDSIGHT_API_PORT": str(port)}; written.append(name)
+
+        def step(request):
+            package, module = types.ModuleType("hindsight_embed"), types.ModuleType("hindsight_embed.profile_manager")
+            module.ProfileManager = Manager
+            out = io.StringIO()
+            with (mock.patch.dict(sys.modules, {"hindsight_embed": package, "hindsight_embed.profile_manager": module}),
+                  mock.patch.object(sys, "stdin", io.StringIO(json.dumps(request))), mock.patch.object(sys, "stdout", out)):
+                exec(self.setup.PROFILE_CODE, {})
+            return out.getvalue().strip()
+
+        self.assertEqual(step(default), "created")
+        self.assertEqual(profiles["harnes2"]["HINDSIGHT_API_LLM_API_KEY"], "invented-key")
+        self.assertEqual(profiles["harnes2"]["HINDSIGHT_API_TEXT_SEARCH_EXTENSION_NATIVE_LANGUAGE"], "russian")
+        # The owner changed something in his profile: a setup run without a named route leaves it all.
+        profiles["harnes2"]["HINDSIGHT_API_LLM_MAX_CONCURRENT"] = "5"
+        self.assertEqual(step(default), "kept")
+        self.assertEqual(len(written), 1)
+        # A named route replaces the four route settings and nothing else, once.
+        self.assertEqual(step(named), "updated")
+        self.assertEqual(profiles["harnes2"], {"HINDSIGHT_API_LLM_PROVIDER": "chatgpt", "HINDSIGHT_API_LLM_MODEL": "invented-small", "HINDSIGHT_API_LLM_MAX_CONCURRENT": "5",
+                                               "HINDSIGHT_API_EMBEDDINGS_PROVIDER": "onnx", "HINDSIGHT_API_TEXT_SEARCH_EXTENSION_NATIVE_LANGUAGE": "russian",
+                                               "HINDSIGHT_API_PORT": "8890"})
+        self.assertEqual(step(named), "kept")
+        self.assertEqual(len(written), 2, "a second run writes nothing")
 
     def test_the_search_key_follows_the_project_and_is_never_invented(self):
         project = {"PARTNER_MODEL_API_KEY": "invented-key", "PARTNER_OWNER_BOT_TOKEN": "1:invented", "PARTNER_OWNER_TELEGRAM_ID": "42"}

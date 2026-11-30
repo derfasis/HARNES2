@@ -46,6 +46,35 @@ WEB_BACKEND = "keenable"
 # subscription instead of the Google pool). That route is Hermes' own `openai-codex` provider, and
 # the address is the one Hermes writes itself when that provider is chosen in `hermes model`.
 SUBSCRIPTION, SUBSCRIPTION_URL = "openai-codex", "https://chatgpt.com/backend-api/codex"
+# The memory server can use the subscription too (owner decision, 2026-11-30), through Hindsight's
+# own `chatgpt` provider: OpenAI's documented "Sign in with ChatGPT", with a sign-in of its own
+# (`npm run chat:login:memory`). Hermes' token is not shared with it: both renew by replacing it.
+MEMORY_SUBSCRIPTION = "chatgpt"
+MEMORY_ROUTE = ("HINDSIGHT_API_LLM_PROVIDER", "HINDSIGHT_API_LLM_MODEL", "HINDSIGHT_API_LLM_API_KEY", "HINDSIGHT_API_LLM_BASE_URL")
+# Runs inside Hindsight's own environment, with the request on stdin (the key never on a command
+# line). A new profile is created whole. An existing profile is the owner's: only when the project
+# names a route for the memory are its four route settings replaced, and nothing else in it.
+PROFILE_CODE = """import json, sys
+from hindsight_embed.profile_manager import ProfileManager
+request = json.load(sys.stdin); manager = ProfileManager(); name = request["name"]
+if not manager.profile_exists(name):
+    manager.create_profile(name, request["port"], {**request["settings"], **request["route"]}); print("created")
+elif request["enforce"]:
+    current = manager.load_profile_config(name)
+    wanted = {key: value for key, value in current.items() if key not in request["route_keys"]}
+    wanted.update(request["route"])
+    if wanted == current:
+        print("kept")
+    else:
+        manager.create_profile(name, request["port"], wanted); print("updated")
+else:
+    print("kept")
+"""
+# Voice messages (found 2026-11-30: the owner's first one was not transcribed). Hermes' local
+# speech-to-text chose the graphics card by itself and failed on a missing CUDA library, and its
+# default language hint is English. Pinned through Hermes' own settings: processor, and a model
+# that reads Russian well enough (6 seconds of speech took 2.6 seconds on this machine).
+VOICE = {"model": "small", "device": "cpu", "compute_type": "int8"}
 
 
 def say(text: str) -> None:
@@ -139,6 +168,8 @@ def write_config(model: dict, chat: dict | None = None) -> None:
 
     path = HOME / "config.yaml"
     current = yaml.safe_load(path.read_text(encoding="utf-8")) if path.is_file() else None
+    # The language the owner speaks to his partner in, for voice messages.
+    language = json.loads((ROOT / "partner" / "profile.json").read_text(encoding="utf-8")).get("language") or ""
     python = ROOT / ".venv" / ("Scripts/python.exe" if os.name == "nt" else "bin/python")
     wanted = {
         "platform_toolsets": {"telegram": TOOLSETS},
@@ -148,6 +179,7 @@ def write_config(model: dict, chat: dict | None = None) -> None:
         # Python on this machine and is only offered together with a terminal, which he does not have.
         "browser": {"backend": "off", "cdp_url": f"http://127.0.0.1:{BROWSER_PORT}"},
         "web": {"backend": WEB_BACKEND},
+        "stt": {"language": language, "local": {**VOICE, "language": language}},
         "checkpoints": {"enabled": False},
         "memory": {"provider": "hindsight"},
         # Hermes' first-message offer to "build a profile" of the user: the owner is not a new user.
@@ -206,7 +238,24 @@ def memory_client() -> None:
     HindsightMemoryProvider().save_config({key: value for key, value in wanted.items() if key not in current}, str(HOME))
 
 
-def memory_server(model: dict, key: str) -> None:
+def memory_request(model: dict, key: str, chat: dict | None = None) -> dict:
+    """What the profile step is asked to do: the settings of a new profile and the memory's model route."""
+    memory = (chat or {}).get("memory") or {}
+    if memory:
+        if memory.get("provider") != MEMORY_SUBSCRIPTION or not isinstance(memory.get("model"), str) or not memory["model"].strip():
+            sys.exit(f"ownerChat.memory in config/local.json: provider is '{MEMORY_SUBSCRIPTION}' and it needs a model name.")
+        # No key and no address: the provider signs in by itself and calls OpenAI's own API.
+        route = {"HINDSIGHT_API_LLM_PROVIDER": MEMORY_SUBSCRIPTION, "HINDSIGHT_API_LLM_MODEL": memory["model"].strip()}
+    else:
+        route = {"HINDSIGHT_API_LLM_PROVIDER": "openai", "HINDSIGHT_API_LLM_BASE_URL": model["baseUrl"], "HINDSIGHT_API_LLM_API_KEY": key,
+                 "HINDSIGHT_API_LLM_MODEL": MEMORY_MODEL}
+    return {"name": MEMORY_PROFILE, "port": MEMORY_PORT, "route": route, "route_keys": list(MEMORY_ROUTE), "enforce": bool(memory),
+            # The owner writes in Russian: multilingual embeddings and Russian text search.
+            "settings": {"HINDSIGHT_API_LLM_MAX_CONCURRENT": "2", "HINDSIGHT_API_EMBEDDINGS_PROVIDER": "onnx",
+                         "HINDSIGHT_API_TEXT_SEARCH_EXTENSION_NATIVE_LANGUAGE": "russian"}}
+
+
+def memory_server(model: dict, key: str, chat: dict | None = None) -> None:
     scripts = MEMORY / ("Scripts" if os.name == "nt" else "bin")
     python = scripts / ("python.exe" if os.name == "nt" else "python")
     if not (scripts / ("hindsight-embed.exe" if os.name == "nt" else "hindsight-embed")).exists():
@@ -215,21 +264,12 @@ def memory_server(model: dict, key: str) -> None:
             subprocess.run(["uv", "venv", str(MEMORY), "--python", "3.11"], check=True)
         subprocess.run(["uv", "pip", "install", "--python", str(python), "--exclude-newer", MEMORY_NOT_NEWER_THAN,
                         "--compile-bytecode", f"hindsight-all=={MEMORY_VERSION}"], check=True)
-    # The profile is created through Hindsight's own profile manager; the key travels on stdin,
-    # not on a command line. An existing profile is the owner's and is left as it is.
-    settings = {"HINDSIGHT_API_LLM_PROVIDER": "openai", "HINDSIGHT_API_LLM_BASE_URL": model["baseUrl"], "HINDSIGHT_API_LLM_API_KEY": key,
-                "HINDSIGHT_API_LLM_MODEL": MEMORY_MODEL, "HINDSIGHT_API_LLM_MAX_CONCURRENT": "2",
-                # The owner writes in Russian: multilingual embeddings and Russian text search.
-                "HINDSIGHT_API_EMBEDDINGS_PROVIDER": "onnx", "HINDSIGHT_API_TEXT_SEARCH_EXTENSION_NATIVE_LANGUAGE": "russian"}
-    code = ("import json,sys\nfrom hindsight_embed.profile_manager import ProfileManager\n"
-            "request=json.load(sys.stdin); manager=ProfileManager(); exists=manager.profile_exists(request['name'])\n"
-            "exists or manager.create_profile(request['name'], request['port'], request['settings'])\n"
-            "print('kept' if exists else 'created')")
-    result = subprocess.run([str(python), "-c", code], input=json.dumps({"name": MEMORY_PROFILE, "port": MEMORY_PORT, "settings": settings}),
+    result = subprocess.run([str(python), "-c", PROFILE_CODE], input=json.dumps(memory_request(model, key, chat)),
                             capture_output=True, text=True, encoding="utf-8")
     if result.returncode != 0:
         sys.exit("Hindsight profile setup failed (details withheld: they may contain the key).")
-    say(f"Memory profile '{MEMORY_PROFILE}': {result.stdout.strip().splitlines()[-1]}.")
+    outcome = result.stdout.strip().splitlines()[-1]
+    say(f"Memory profile '{MEMORY_PROFILE}': {outcome}." + (" Restart the chat (stop, then start) so the memory server reads it." if outcome == "updated" else ""))
 
 
 def main() -> None:
@@ -237,7 +277,8 @@ def main() -> None:
     HOME.mkdir(parents=True, exist_ok=True)
     env = gateway_env(project)
     write_env(HOME / ".env", env)
-    write_config(model, owner_chat())
+    chat = owner_chat()
+    write_config(model, chat)
     write_soul()
     install_plugin()
     say("Hermes home: data/hermes-gateway (config, identity, partner-desk plugin).")
@@ -247,7 +288,7 @@ def main() -> None:
     if "--no-memory-server" in sys.argv:
         say("Memory server: left as it is (--no-memory-server).")
     else:
-        memory_server(model, env["PARTNER_MODEL_API_KEY"])
+        memory_server(model, env["PARTNER_MODEL_API_KEY"], chat)
     say("Ready. Start the chat with START-PARTNER-CHAT.bat (or: npm run chat:start).")
 
 
