@@ -1,5 +1,5 @@
 ﻿param(
-    [ValidateSet('Setup', 'Start', 'Stop', 'Status', 'Browser', 'Login')]
+    [ValidateSet('Setup', 'Start', 'Stop', 'Status', 'Browser', 'Login', 'MemoryLogin')]
     [string]$Action = 'Status'
 )
 # The owner's chat with the partner: Hermes' own Telegram gateway plus its Hindsight memory server.
@@ -131,6 +131,36 @@ if ($Action -eq 'Login') {
         exit 1
     }
     Write-Host 'Напиши инженеру «вошёл»: он переключит партнёра на подписку и проверит настоящим запросом.'
+    exit 0
+}
+
+if ($Action -eq 'MemoryLogin') {
+    # The owner's ChatGPT subscription for the memory server. This is Hindsight's own sign-in
+    # (`hindsight-admin chatgpt login`, OpenAI's "Sign in with ChatGPT"): the browser opens, the owner
+    # allows the application named Hindsight, and Hindsight keeps its own session in the owner's
+    # profile (~/.hindsight/chatgpt), apart from Hermes' and the Codex app's. Nothing is printed
+    # about the token. Which route the memory uses is set by `ownerChat.memory` and chat:setup.
+    $admin = Join-Path $projectRoot 'data\hindsight\venv\Scripts\hindsight-admin.exe'
+    if (-not (Test-Path -LiteralPath $admin)) { throw "Missing: $admin. Run: powershell -File scripts\partner-chat.ps1 -Action Setup" }
+    $env:PYTHONUTF8 = '1'; $env:PYTHONIOENCODING = 'utf-8'; $env:NO_COLOR = '1'
+    Write-Host 'Подключение подписки ChatGPT для памяти партнёра.' -ForegroundColor Cyan
+    Write-Host ''
+    Write-Host 'Сейчас откроется страница OpenAI.'
+    Write-Host '1. Войди в аккаунт с подпиской ChatGPT, если попросит.'
+    Write-Host '2. Разреши доступ приложению Hindsight: это и есть память партнёра.'
+    Write-Host '3. Вернись в это окно: здесь появится зелёная строка.'
+    Write-Host ''
+    Write-Host 'Окно не закрывай: оно ждёт подтверждения до 10 минут.' -ForegroundColor Yellow
+    Write-Host ''
+    $ErrorActionPreference = 'Continue'
+    & $admin chatgpt login
+    if ($LASTEXITCODE -ne 0) {
+        Write-Host ''
+        Write-Host 'Не получилось. Пришли инженеру снимок этого окна и страницы OpenAI.' -ForegroundColor Red
+        exit 1
+    }
+    Write-Host ''
+    Write-Host 'Память подключена к подписке.' -ForegroundColor Green
     exit 0
 }
 
