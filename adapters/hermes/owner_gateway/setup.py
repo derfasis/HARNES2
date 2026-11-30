@@ -40,7 +40,10 @@ AGENT = {"tool_use_enforcement": False, "execution_guidance": False, "task_compl
          "disabled_toolsets": ["terminal", "file", "code_execution", "computer_use", "delegation", "cronjob", "coding"]}
 # Search (owner decision, 2026-11-27): Hermes' own `web` toolset - search and page reading - with
 # Keenable, one of the web backends Hermes ships, as the backend.
-TOOLSETS = ["memory", "session_search", "todo", "clarify", "browser", "web"]
+# Skills (owner decision, 2026-11-30): Hermes' own procedural memory. The partner writes himself
+# short instructions for how something is done and reads them next time (`skill_manage`,
+# `skill_view`). Only his own: the skills Hermes ships are about programming and are put aside.
+TOOLSETS = ["memory", "session_search", "todo", "clarify", "browser", "web", "skills"]
 WEB_BACKEND = "keenable"
 # The chat may use another model route than the desk (owner decision, 2026-11-28: his ChatGPT
 # subscription instead of the Google pool). That route is Hermes' own `openai-codex` provider, and
@@ -217,6 +220,33 @@ def install_plugin() -> None:
         shutil.copyfile(HERE / "partner_desk" / name, target / name)
 
 
+def own_skills_only(essential: set[str] | None = None) -> int:
+    """Leave the partner his own skills. Hermes' marker stops the bundled ones from being copied in
+    again, and the ones already copied are moved to the archive folder Hermes does not index -
+    moved, not deleted. A skill he wrote himself is not in Hermes' manifest and stays."""
+    skills = HOME / "skills"
+    (HOME / ".no-bundled-skills").touch()
+    manifest = skills / ".bundled_manifest"
+    if not manifest.is_file():
+        return 0
+    if essential is None:  # the few skills Hermes' own prompt points at
+        sys.path.insert(0, str(ROOT / "runtime" / "hermes-agent"))
+        from agent.skill_utils import ESSENTIAL_SKILLS as essential
+    bundled = {line.split(":", 1)[0].strip() for line in manifest.read_text(encoding="utf-8").splitlines() if ":" in line} - set(essential)
+    moved = 0
+    for document in sorted(skills.glob("**/SKILL.md")):
+        if ".archive" in document.parts:
+            continue
+        head = document.read_text(encoding="utf-8", errors="replace").splitlines()[:12]
+        name = next((line.split(":", 1)[1].strip().strip("\"'") for line in head if line.startswith("name:")), document.parent.name)
+        target = skills / ".archive" / "bundled" / document.parent.name
+        if name in bundled and not target.exists():
+            target.parent.mkdir(parents=True, exist_ok=True)
+            shutil.move(str(document.parent), str(target))
+            moved += 1
+    return moved
+
+
 def memory_client() -> None:
     """The Hindsight client exactly as Hermes pins it, placed by Hermes' own installer next to the
     home (never into .venv), and the provider settings written by the provider itself."""
@@ -282,6 +312,8 @@ def main() -> None:
     write_soul()
     install_plugin()
     say("Hermes home: data/hermes-gateway (config, identity, partner-desk plugin).")
+    put_aside = own_skills_only()
+    say("Skills: the partner's own only" + (f"; {put_aside} of Hermes' bundled ones moved to skills/.archive/bundled." if put_aside else "."))
     memory_client()
     say("Hindsight client: the version Hermes pins, in data/hermes-gateway/packages.")
     # The memory server is installed once per machine; a second checkout reuses it.

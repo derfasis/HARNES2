@@ -58,6 +58,12 @@ def prepare(live: Path, home: Path, bank: str, route: str | None = None) -> dict
         (home / "config.yaml").write_text(yaml.safe_dump(config, allow_unicode=True, sort_keys=False), encoding="utf-8")
     if (live / "plugins").is_dir():
         shutil.copytree(live / "plugins", home / "plugins")
+    # His own skills, and Hermes' marker that keeps the bundled ones out, or the copy would be a
+    # partner with sixty skills about programming and none of his own.
+    if (live / ".no-bundled-skills").is_file():
+        (home / ".no-bundled-skills").touch()
+    if (live / "skills").is_dir():
+        shutil.copytree(live / "skills", home / "skills", ignore=shutil.ignore_patterns(".archive", "*.lock"))
     memory = json.loads((live / "hindsight" / "config.json").read_text(encoding="utf-8")) if (live / "hindsight" / "config.json").is_file() else {}
     if memory:
         (home / "hindsight").mkdir()
