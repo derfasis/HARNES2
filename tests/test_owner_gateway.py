@@ -145,6 +145,8 @@ class GatewaySetup(unittest.TestCase):
         self.assertNotIn("browser", self.setup.AGENT["disabled_toolsets"])
         # Search is his too (27 November 2026): Hermes' own web toolset, not a tool of ours.
         self.assertIn("web", self.setup.TOOLSETS)
+        # And his own skills (30 November 2026): Hermes' procedural memory.
+        self.assertIn("skills", self.setup.TOOLSETS)
 
     def test_config_keeps_the_owners_additions_and_never_holds_the_key(self):
         import yaml
@@ -273,6 +275,23 @@ class GatewaySetup(unittest.TestCase):
         self.assertEqual(step(named), "kept")
         self.assertEqual(len(written), 2, "a second run writes nothing")
 
+    def test_only_the_partners_own_skills_stay_and_the_bundled_ones_are_moved_not_deleted(self):
+        skills = Path(self.home.name) / "skills"
+        for folder, name in (("software-development/debugging", "debugging"), ("autonomous-ai-agents/hermes-agent", "hermes-agent"), ("yovi/cabinet", "yovi-cabinet")):
+            (skills / folder).mkdir(parents=True)
+            (skills / folder / "SKILL.md").write_text(f"---{chr(10)}name: {name}{chr(10)}---{chr(10)}# {name}{chr(10)}", encoding="utf-8")
+        # Before Hermes has copied anything there is nothing to move, only the marker to set.
+        self.assertEqual(self.setup.own_skills_only({"hermes-agent"}), 0)
+        self.assertTrue((Path(self.home.name) / ".no-bundled-skills").is_file())
+        (skills / ".bundled_manifest").write_text(f"debugging:aaaa{chr(10)}hermes-agent:bbbb{chr(10)}", encoding="utf-8")
+        self.assertEqual(self.setup.own_skills_only({"hermes-agent"}), 1)
+        self.assertTrue((skills / ".archive" / "bundled" / "debugging" / "SKILL.md").is_file(), "moved, not deleted")
+        self.assertFalse((skills / "software-development" / "debugging").exists())
+        # The skill Hermes' own prompt points at stays, and so does the one the partner wrote.
+        self.assertTrue((skills / "autonomous-ai-agents" / "hermes-agent" / "SKILL.md").is_file())
+        self.assertTrue((skills / "yovi" / "cabinet" / "SKILL.md").is_file())
+        self.assertEqual(self.setup.own_skills_only({"hermes-agent"}), 0, "a second run moves nothing")
+
     def test_the_search_key_follows_the_project_and_is_never_invented(self):
         project = {"PARTNER_MODEL_API_KEY": "invented-key", "PARTNER_OWNER_BOT_TOKEN": "1:invented", "PARTNER_OWNER_TELEGRAM_ID": "42"}
         # No key anywhere: none is written. The key is optional in Hermes, so this is not an error.
@@ -326,6 +345,17 @@ class ChatCheck(unittest.TestCase):
         self.assertEqual(json.loads((self.live / "hindsight" / "config.json").read_text(encoding="utf-8")), self.memory)
         # Sessions, logs and Hermes' own notes of the live home are not carried into the check.
         self.assertEqual(sorted(path.name for path in self.home.iterdir()), [".env", "SOUL.md", "config.yaml", "hindsight", "plugins"])
+
+    def test_the_check_sees_the_partners_own_skills_and_not_the_archive(self):
+        (self.live / ".no-bundled-skills").touch()
+        (self.live / "skills" / "yovi" / "cabinet").mkdir(parents=True)
+        (self.live / "skills" / "yovi" / "cabinet" / "SKILL.md").write_text("# cabinet", encoding="utf-8")
+        (self.live / "skills" / ".archive" / "bundled" / "debugging").mkdir(parents=True)
+        (self.live / "skills" / ".archive" / "bundled" / "debugging" / "SKILL.md").write_text("# debugging", encoding="utf-8")
+        self.check.prepare(self.live, self.home, "check-invented")
+        self.assertTrue((self.home / ".no-bundled-skills").is_file())
+        self.assertTrue((self.home / "skills" / "yovi" / "cabinet" / "SKILL.md").is_file())
+        self.assertFalse((self.home / "skills" / ".archive").exists())
 
     def test_another_route_is_tried_on_the_copy_and_never_written_to_the_live_home(self):
         import yaml
