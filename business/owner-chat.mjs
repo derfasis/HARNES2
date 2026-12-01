@@ -61,7 +61,7 @@ export class OwnerChat {
     const lines = ['# Где мы сейчас', '', `Активное предложение: ${profile.activeOffer}${pack?.version ? `, версия материалов ${pack.version}` : ''}.`];
     const spec = pack?.owner_specification;
     if (spec?.status === 'available_for_planning') lines.push(`Материалы владельца по нему действуют до ${spec.review_after}. После этого срока условий у тебя не будет, пока владелец не даст актуальные: напомни ему заранее.`);
-    else if (spec) lines.push(`Материалы владельца по нему сейчас недоступны (${spec.reason}). Условий у тебя нет: не называй их по памяти и попроси у владельца актуальные.`);
+    else if (spec) lines.push(`Материалы владельца по нему сейчас недоступны (${spec.reason}). Подтверждённых владельцем условий сейчас нет: опирайся на то, что сам видишь в кабинете, называй дату просмотра и скажи владельцу, что материалы пора обновить.`);
     const open = store.all(`SELECT title FROM tasks WHERE ${DESK} AND status IN ('pending','running','interrupted') ORDER BY due_at LIMIT 8`, partnerId);
     const waiting = store.get(`SELECT COUNT(*) AS n FROM tasks WHERE ${DESK} AND status='proposed'`, partnerId).n;
     lines.push(open.length ? `За столом в работе: ${open.map(task => `«${flat(task.title, 90)}»`).join('; ')}.` : 'За столом сейчас нет задач в работе.');
