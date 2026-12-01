@@ -15,6 +15,8 @@ from __future__ import annotations
 
 import json
 import os
+import socket
+import subprocess
 import urllib.request
 import uuid
 from pathlib import Path
@@ -37,6 +39,27 @@ def _call(payload: dict, timeout: float) -> dict:
         headers={"Authorization": "Bearer " + connection["token"], "Content-Type": "application/json"})
     with urllib.request.urlopen(request, timeout=timeout) as response:
         return json.loads(response.read())
+
+
+def ensure_browser(port: int | None = None) -> bool:
+    """The partner's own Chrome window must be there when he turns to it. Twice the owner had closed
+    it and the partner could only report that his browser did not answer. If nothing listens on its
+    debugging port, the same script that opens the window at start opens it again."""
+    port = port or int(os.environ.get("PARTNER_BROWSER_PORT", "9222"))
+    try:
+        socket.create_connection(("127.0.0.1", port), timeout=0.5).close()
+        return True
+    except OSError:
+        pass
+    root = os.environ.get("HARNES2_ROOT")
+    if not root or os.name != "nt":
+        return False
+    try:
+        subprocess.run(["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", str(Path(root) / "scripts" / "partner-chat.ps1"), "-Action", "Browser"],
+                       timeout=40, capture_output=True, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+    except Exception:
+        return False
+    return True
 
 
 def _sent_so_far(history) -> str:
@@ -67,6 +90,7 @@ def begin_turn(session_id="", conversation_history=None, platform="", parent_ses
         return None
     session = str(session_id or "")
     turn = str(turn_id or uuid.uuid4())
+    ensure_browser()
     try:
         opened = _call({"op": "begin", "turn_id": turn, "session_id": session}, timeout=20)
     except Exception:

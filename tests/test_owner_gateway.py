@@ -100,6 +100,26 @@ class PartnerDeskPlugin(unittest.TestCase):
         self.assertEqual(self.plugin.select_sections([changed, SITUATION], [{"role": "user", "content": "сжатая история"}]),
                          changed["text"] + "\n\n" + SITUATION["text"])
 
+    def test_his_browser_is_opened_again_when_the_window_was_closed(self):
+        import socket
+        listener = socket.socket(); listener.bind(("127.0.0.1", 0)); listener.listen(1)
+        self.addCleanup(listener.close)
+        with mock.patch.object(self.plugin.subprocess, "run") as run:
+            # Something answers on the browser's port: nothing is started.
+            self.assertTrue(self.plugin.ensure_browser(listener.getsockname()[1]))
+            run.assert_not_called()
+            # Nothing answers: the script that opens his window at start is run once more.
+            free = socket.socket(); free.bind(("127.0.0.1", 0)); closed = free.getsockname()[1]; free.close()
+            with mock.patch.object(self.plugin.os, "name", "nt"):
+                self.assertTrue(self.plugin.ensure_browser(closed))
+            command = run.call_args.args[0]
+            self.assertEqual(command[-2:], ["-Action", "Browser"])
+            self.assertTrue(command[-3].endswith("partner-chat.ps1"))
+            # A failure to start it never breaks the turn.
+            run.side_effect = OSError("no shell")
+            with mock.patch.object(self.plugin.os, "name", "nt"):
+                self.assertFalse(self.plugin.ensure_browser(closed))
+
     def test_other_surfaces_and_review_forks_get_neither_the_notebook_nor_a_turn(self):
         self.assertIsNone(self.plugin.begin_turn(session_id="s1", conversation_history=[], platform="cli", turn_id="t1"))
         self.assertIsNone(self.plugin.begin_turn(session_id="s1-review", conversation_history=[], platform="telegram", parent_session_id="s1", turn_id="t1"))
