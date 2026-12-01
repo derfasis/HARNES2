@@ -139,7 +139,10 @@ def turn(home: Path, live: Path, message: str, usage: Path) -> None:
     sys.path.insert(0, str(ROOT / "adapters" / "hermes"))
     from prompt_scope import omit_host_environment
 
-    omit_host_environment()
+    # The Google route refused requests that carry Hermes' host/terminal block. The subscription
+    # does not, and a partner with a terminal has to know what machine he is on.
+    if "provider: custom" in (home / "config.yaml").read_text(encoding="utf-8"):
+        omit_host_environment()
     import run_agent
 
     agent = run_agent.AIAgent

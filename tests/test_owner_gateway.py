@@ -156,10 +156,14 @@ class GatewaySetup(unittest.TestCase):
             self.assertIs(self.setup.AGENT[key], False, key)
         self.assertIn("coding_context: off", runner)
         self.assertEqual(self.setup.AGENT["coding_context"], "off")
-        # The partner has no terminal, files, code, cron or sub-agents in the chat.
-        for toolset in ("terminal", "file", "code_execution", "computer_use", "delegation", "cronjob", "coding"):
+        # No model-written code runs, no cron and no sub-agents in the chat.
+        for toolset in ("code_execution", "computer_use", "delegation", "cronjob", "coding"):
             self.assertIn(toolset, self.setup.AGENT["disabled_toolsets"])
             self.assertNotIn(toolset, self.setup.TOOLSETS)
+        # Commands and files on the machine are his by the owner's decision of 1 December 2026.
+        for toolset in ("terminal", "file"):
+            self.assertIn(toolset, self.setup.TOOLSETS)
+            self.assertNotIn(toolset, self.setup.AGENT["disabled_toolsets"])
         # The browser is his by the owner's decision of 25 November 2026: on, and not locked down.
         self.assertIn("browser", self.setup.TOOLSETS)
         self.assertNotIn("browser", self.setup.AGENT["disabled_toolsets"])

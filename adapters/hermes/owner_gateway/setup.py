@@ -33,17 +33,20 @@ MEMORY_MODEL = "gemini-3-flash"
 # YOVI account, no technical locks). Hermes attaches to a dedicated Chrome window with its own
 # profile, started by scripts/partner-chat.ps1; the owner signs in there himself.
 BROWSER_PORT = 9222
-# The same Hermes switches the partner's desk runs use (adapters/hermes/runner.py): he has no
-# terminal and no files, so Hermes' guidance for coding agents is off. Memory, his browser and search stay on.
+# The same Hermes switches the partner's desk runs use (adapters/hermes/runner.py): Hermes'
+# guidance for coding agents is off. Memory, his browser and search stay on.
 AGENT = {"tool_use_enforcement": False, "execution_guidance": False, "task_completion_guidance": False,
          "parallel_tool_call_guidance": False, "environment_probe": False, "bot_mode_protocol": False, "coding_context": "off",
-         "disabled_toolsets": ["terminal", "file", "code_execution", "computer_use", "delegation", "cronjob", "coding"]}
+         "disabled_toolsets": ["code_execution", "computer_use", "delegation", "cronjob", "coding"]}
 # Search (owner decision, 2026-11-27): Hermes' own `web` toolset - search and page reading - with
 # Keenable, one of the web backends Hermes ships, as the backend.
 # Skills (owner decision, 2026-11-30): Hermes' own procedural memory. The partner writes himself
 # short instructions for how something is done and reads them next time (`skill_manage`,
 # `skill_view`). Only his own: the skills Hermes ships are about programming and are put aside.
-TOOLSETS = ["memory", "session_search", "todo", "clarify", "browser", "web", "skills"]
+# Commands and files on the owner's machine (owner decision, 2026-12-01, "for now", while the chat
+# runs on gpt-6.2-sol): Hermes' own `terminal` and `file` toolsets. The owner was told the risk
+# first: the machine holds his accounts and keys, and the partner reads pages written by others.
+TOOLSETS = ["memory", "session_search", "todo", "clarify", "browser", "web", "skills", "terminal", "file"]
 WEB_BACKEND = "keenable"
 # The chat may use another model route than the desk (owner decision, 2026-11-28: his ChatGPT
 # subscription instead of the Google pool). That route is Hermes' own `openai-codex` provider, and
@@ -182,6 +185,8 @@ def write_config(model: dict, chat: dict | None = None) -> None:
         # Python on this machine and is only offered together with a terminal, which he does not have.
         "browser": {"backend": "off", "cdp_url": f"http://127.0.0.1:{BROWSER_PORT}"},
         "web": {"backend": WEB_BACKEND},
+        # His commands start in the project, not in the gateway's own folder.
+        "terminal": {"backend": "local", "cwd": str(ROOT)},
         "stt": {"language": language, "local": {**VOICE, "language": language}},
         "checkpoints": {"enabled": False},
         "memory": {"provider": "hindsight"},

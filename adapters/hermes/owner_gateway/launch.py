@@ -32,7 +32,10 @@ def main() -> None:
     sys.path.insert(0, str(ROOT / "adapters" / "hermes"))
     from prompt_scope import omit_host_environment
 
-    omit_host_environment()
+    # The Google route refused requests that carry Hermes' host/terminal block. The subscription
+    # does not, and a partner with a terminal has to know what machine he is on.
+    if "provider: custom" in (HOME / "config.yaml").read_text(encoding="utf-8"):
+        omit_host_environment()
     sys.argv = ["hermes", *(sys.argv[1:] or ["gateway", "run"])]
     from hermes_cli.main import main as hermes
 
